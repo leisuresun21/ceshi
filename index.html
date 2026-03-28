@@ -1,0 +1,489 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>字母蜘蛛网互动</title>
+  <style>
+    :root {
+      --bg: #0b0d16;
+      --panel: #14192a;
+      --line: rgba(178, 214, 255, 0.26);
+      --glow: rgba(126, 196, 255, 0.25);
+      --text: #dbebff;
+      --tip: #9ec6ff;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      background-color: #0b0d16;
+      background:
+        radial-gradient(circle at 20% 20%, #1a2340 0, transparent 38%),
+        radial-gradient(circle at 75% 80%, #111829 0, transparent 42%),
+        var(--bg);
+      color: var(--text);
+      font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+
+    .wrap {
+      width: min(92vw, 960px);
+      padding: 18px 18px 24px;
+      border-radius: 16px;
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.03), rgba(255, 255, 255, 0.01));
+      border: 1px solid rgba(152, 180, 230, 0.2);
+      box-shadow: 0 22px 55px rgba(0, 0, 0, 0.38), inset 0 0 40px rgba(80, 128, 220, 0.08);
+      backdrop-filter: blur(4px);
+    }
+
+    .title {
+      margin: 0 0 6px;
+      font-size: 18px;
+      letter-spacing: 0.04em;
+      font-weight: 600;
+    }
+
+    .tip {
+      margin: 0 0 14px;
+      color: var(--tip);
+      font-size: 13px;
+      opacity: 0.9;
+    }
+
+    #webArea {
+      width: 100%;
+      height: min(70vh, 620px);
+      border-radius: 12px;
+      display: block;
+      background:
+        radial-gradient(circle at 50% 50%, rgba(134, 181, 255, 0.09), rgba(7, 12, 25, 0.85) 62%),
+        #0b1020;
+      border: 1px solid rgba(156, 193, 244, 0.22);
+      box-shadow: inset 0 0 35px rgba(75, 121, 207, 0.2), 0 0 20px var(--glow);
+      cursor: crosshair;
+      touch-action: none;
+    }
+  </style>
+</head>
+<body>
+  <section class="wrap">
+    <h1 class="title">字母蜘蛛网互动区域</h1>
+    <p class="tip">把鼠标移入下方区域，蜘蛛网会被“触动”并回弹。</p>
+    <canvas id="webArea"></canvas>
+  </section>
+
+  <script>
+    const canvas = document.getElementById("webArea");
+    const ctx = canvas.getContext("2d");
+
+    const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    const ua = navigator.userAgent || "";
+    const isMobileSafari = /iP(hone|ad|od)/.test(ua) && /Safari/.test(ua) && !/CriOS|FxiOS|EdgiOS/.test(ua);
+    const nodes = [];
+    const links = [];
+    const pointer = { x: -9999, y: -9999, active: false };
+    const particles = [];
+    const insects = [];
+
+    const physics = {
+      spring: 0.055,
+      damping: 0.9,
+      disturbRadius: 105,
+      disturbPower: 0.9
+    };
+
+    const shatter = {
+      triggerRadius: 16,
+      gravity: 0.12,
+      fade: 0.018,
+      maxLife: 1
+    };
+
+    const insectConfig = {
+      speed: 0.018,
+      stickDistance: 7,
+      jitter: 0.45,
+      maxVelocity: 1.9,
+      waveAmplitude: 8.5,
+      waveFrequency: 0.09
+    };
+
+    const webConfig = {
+      ringCount: isMobileSafari ? 7 : 10,
+      spokes: isMobileSafari ? 18 : 28,
+      dprCap: isMobileSafari ? 2 : 3
+    };
+
+    function randLetter() {
+      return letters[(Math.random() * letters.length) | 0];
+    }
+
+    function resizeCanvas() {
+      const dpr = Math.min(window.devicePixelRatio || 1, webConfig.dprCap);
+      const rect = canvas.getBoundingClientRect();
+      canvas.width = Math.max(1, Math.floor(rect.width * dpr));
+      canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      buildWeb(rect.width, rect.height);
+    }
+
+    function buildWeb(width, height) {
+      nodes.length = 0;
+      links.length = 0;
+
+      const cx = width / 2;
+      const cy = height / 2;
+      const maxRadius = Math.min(width, height) * 0.45;
+      const ringCount = webConfig.ringCount;
+      const spokes = webConfig.spokes;
+
+      nodes.push({
+        x: cx,
+        y: cy,
+        baseX: cx,
+        baseY: cy,
+        vx: 0,
+        vy: 0,
+        ch: randLetter(),
+        broken: false,
+        ring: 0,
+        spoke: 0
+      });
+
+      for (let r = 1; r <= ringCount; r++) {
+        const ringRadius = (maxRadius * r) / ringCount;
+        for (let s = 0; s < spokes; s++) {
+          const angle = (Math.PI * 2 * s) / spokes + (r % 2 ? 0.06 : -0.05);
+          const jitter = (Math.random() - 0.5) * 5;
+          const x = cx + Math.cos(angle) * (ringRadius + jitter);
+          const y = cy + Math.sin(angle) * (ringRadius + jitter);
+          nodes.push({
+            x,
+            y,
+            baseX: x,
+            baseY: y,
+            vx: 0,
+            vy: 0,
+            ch: randLetter(),
+            broken: false,
+            ring: r,
+            spoke: s
+          });
+        }
+      }
+
+      const indexAt = (ring, spoke) => (ring === 0 ? 0 : 1 + (ring - 1) * spokes + spoke);
+
+      for (let s = 0; s < spokes; s++) {
+        links.push([0, indexAt(1, s)]);
+      }
+
+      for (let r = 1; r <= ringCount; r++) {
+        for (let s = 0; s < spokes; s++) {
+          const curr = indexAt(r, s);
+          const nextSpoke = indexAt(r, (s + 1) % spokes);
+          links.push([curr, nextSpoke]);
+
+          if (r < ringCount) {
+            links.push([curr, indexAt(r + 1, s)]);
+          }
+        }
+      }
+    }
+
+    function disturbByPointer(n) {
+      if (!pointer.active) return;
+      const dx = n.x - pointer.x;
+      const dy = n.y - pointer.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist > physics.disturbRadius || dist < 0.0001) return;
+
+      const ratio = 1 - dist / physics.disturbRadius;
+      const push = ratio * ratio * physics.disturbPower;
+      n.vx += (dx / dist) * push;
+      n.vy += (dy / dist) * push;
+    }
+
+    function burstLetter(n) {
+      if (n.broken) return;
+      n.broken = true;
+
+      const pieces = 7 + ((Math.random() * 4) | 0);
+      for (let i = 0; i < pieces; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const speed = 0.9 + Math.random() * 2.2;
+        particles.push({
+          x: n.x + (Math.random() - 0.5) * 3,
+          y: n.y + (Math.random() - 0.5) * 3,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed - 0.35,
+          life: shatter.maxLife,
+          size: 1.4 + Math.random() * 2.1,
+          rot: Math.random() * Math.PI * 2,
+          rotSpeed: (Math.random() - 0.5) * 0.25,
+          ch: n.ch
+        });
+      }
+
+      spawnInsectForNode(n);
+    }
+
+    function checkShatter(n) {
+      if (!pointer.active || n.broken) return;
+      const dx = n.x - pointer.x;
+      const dy = n.y - pointer.y;
+      if (dx * dx + dy * dy <= shatter.triggerRadius * shatter.triggerRadius) {
+        burstLetter(n);
+      }
+    }
+
+    function updateParticles() {
+      const height = canvas.clientHeight;
+      const width = canvas.clientWidth;
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.vy += shatter.gravity;
+        p.x += p.vx;
+        p.y += p.vy;
+        p.rot += p.rotSpeed;
+        p.life -= shatter.fade;
+
+        const outOfBounds = p.y > height + 18 || p.x < -30 || p.x > width + 30;
+        if (p.life <= 0 || outOfBounds) {
+          particles.splice(i, 1);
+        }
+      }
+    }
+
+    function getEdgeSpawnPoint() {
+      const width = canvas.clientWidth;
+      const height = canvas.clientHeight;
+      const side = (Math.random() * 4) | 0;
+      const pad = 26;
+      if (side === 0) return { x: Math.random() * width, y: -pad };
+      if (side === 1) return { x: width + pad, y: Math.random() * height };
+      if (side === 2) return { x: Math.random() * width, y: height + pad };
+      return { x: -pad, y: Math.random() * height };
+    }
+
+    function spawnInsectForNode(node) {
+      const spawn = getEdgeSpawnPoint();
+      const angle = Math.random() * Math.PI * 2;
+      insects.push({
+        x: spawn.x,
+        y: spawn.y,
+        vx: 0,
+        vy: 0,
+        ch: randLetter(),
+        life: 1,
+        target: node,
+        delay: 10 + Math.random() * 38,
+        t: Math.random() * 1000,
+        wavePhase: angle,
+        wing: Math.random() * Math.PI * 2
+      });
+    }
+
+    function updateInsects() {
+      for (let i = insects.length - 1; i >= 0; i--) {
+        const bug = insects[i];
+        const target = bug.target;
+
+        if (!target) {
+          insects.splice(i, 1);
+          continue;
+        }
+
+        if (bug.delay > 0) {
+          bug.delay -= 1;
+          continue;
+        }
+
+        bug.t += 1;
+        bug.wing += 0.26;
+
+        const targetJx = (Math.random() - 0.5) * insectConfig.jitter;
+        const targetJy = (Math.random() - 0.5) * insectConfig.jitter;
+        const baseTx = target.x + targetJx;
+        const baseTy = target.y + targetJy;
+        const toTargetX = baseTx - bug.x;
+        const toTargetY = baseTy - bug.y;
+        const baseDist = Math.hypot(toTargetX, toTargetY) || 0.0001;
+
+        const perpX = -toTargetY / baseDist;
+        const perpY = toTargetX / baseDist;
+        const sway = Math.sin(bug.t * insectConfig.waveFrequency + bug.wavePhase) * insectConfig.waveAmplitude;
+        const tx = baseTx + perpX * sway;
+        const ty = baseTy + perpY * sway;
+        const dx = tx - bug.x;
+        const dy = ty - bug.y;
+        const dist = Math.hypot(dx, dy);
+
+        if (dist < insectConfig.stickDistance) {
+          target.ch = bug.ch;
+          target.broken = false;
+          target.vx += (Math.random() - 0.5) * 0.8;
+          target.vy += (Math.random() - 0.5) * 0.8;
+          insects.splice(i, 1);
+          continue;
+        }
+
+        const nearTargetFactor = Math.min(1, baseDist / 120);
+        const pursuit = insectConfig.speed * (0.65 + nearTargetFactor * 0.45);
+        const ax = dx * pursuit;
+        const ay = dy * pursuit;
+        bug.vx = (bug.vx + ax) * 0.9;
+        bug.vy = (bug.vy + ay) * 0.9;
+
+        const v = Math.hypot(bug.vx, bug.vy);
+        if (v > insectConfig.maxVelocity) {
+          const scale = insectConfig.maxVelocity / v;
+          bug.vx *= scale;
+          bug.vy *= scale;
+        }
+
+        bug.x += bug.vx;
+        bug.y += bug.vy;
+      }
+    }
+
+    function update() {
+      for (let i = 0; i < nodes.length; i++) {
+        const n = nodes[i];
+        disturbByPointer(n);
+        checkShatter(n);
+
+        const ax = (n.baseX - n.x) * physics.spring;
+        const ay = (n.baseY - n.y) * physics.spring;
+        n.vx = (n.vx + ax) * physics.damping;
+        n.vy = (n.vy + ay) * physics.damping;
+        n.x += n.vx;
+        n.y += n.vy;
+      }
+      updateParticles();
+      updateInsects();
+    }
+
+    function draw() {
+      const width = canvas.clientWidth;
+      const height = canvas.clientHeight;
+      ctx.clearRect(0, 0, width, height);
+
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = "rgba(178,214,255,0.28)";
+      ctx.beginPath();
+      for (let i = 0; i < links.length; i++) {
+        const a = nodes[links[i][0]];
+        const b = nodes[links[i][1]];
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+      }
+      ctx.stroke();
+
+      ctx.font = "20px Consolas, Menlo, monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      for (let i = 0; i < nodes.length; i++) {
+        const n = nodes[i];
+        if (n.broken) continue;
+        const speed = Math.min(1, Math.hypot(n.vx, n.vy) * 3.5);
+        const alpha = 0.55 + speed * 0.45;
+        ctx.fillStyle = `rgba(224,242,255,${alpha.toFixed(3)})`;
+        ctx.fillText(n.ch, n.x, n.y);
+      }
+
+      ctx.font = "16px Consolas, Menlo, monospace";
+      for (let i = 0; i < particles.length; i++) {
+        const p = particles[i];
+        const alpha = Math.max(0, Math.min(1, p.life));
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rot);
+        ctx.fillStyle = `rgba(226,245,255,${alpha.toFixed(3)})`;
+        ctx.fillText(p.ch, 0, 0);
+        ctx.globalAlpha = 0.75 * alpha;
+        ctx.fillRect(-p.size * 0.5, p.size * 0.8, p.size, p.size);
+        ctx.restore();
+      }
+
+      ctx.font = "17px Consolas, Menlo, monospace";
+      for (let i = 0; i < insects.length; i++) {
+        const bug = insects[i];
+        const pulse = 0.72 + Math.sin(performance.now() * 0.012 + i) * 0.2;
+        const wingGlow = 0.5 + Math.sin(bug.wing) * 0.5;
+        ctx.fillStyle = `rgba(255,224,140,${pulse.toFixed(3)})`;
+        ctx.fillText(bug.ch, bug.x, bug.y);
+        ctx.fillStyle = `rgba(255,235,170,${(0.2 + wingGlow * 0.35).toFixed(3)})`;
+        ctx.fillRect(bug.x - 7.5, bug.y - 2, 3.5, 1.5);
+        ctx.fillRect(bug.x + 4, bug.y - 2, 3.5, 1.5);
+      }
+    }
+
+    function animate() {
+      update();
+      draw();
+      requestAnimationFrame(animate);
+    }
+
+    function setPointerFromClient(clientX, clientY) {
+      const rect = canvas.getBoundingClientRect();
+      pointer.x = clientX - rect.left;
+      pointer.y = clientY - rect.top;
+      pointer.active = true;
+    }
+
+    canvas.addEventListener("mousemove", (e) => {
+      setPointerFromClient(e.clientX, e.clientY);
+    });
+
+    canvas.addEventListener("mouseleave", () => {
+      pointer.active = false;
+      pointer.x = -9999;
+      pointer.y = -9999;
+    });
+
+    canvas.addEventListener("touchstart", (e) => {
+      if (!e.touches || !e.touches.length) return;
+      const t = e.touches[0];
+      setPointerFromClient(t.clientX, t.clientY);
+      e.preventDefault();
+    }, { passive: false });
+
+    canvas.addEventListener("touchmove", (e) => {
+      if (!e.touches || !e.touches.length) return;
+      const t = e.touches[0];
+      setPointerFromClient(t.clientX, t.clientY);
+      e.preventDefault();
+    }, { passive: false });
+
+    canvas.addEventListener("touchend", () => {
+      pointer.active = false;
+      pointer.x = -9999;
+      pointer.y = -9999;
+    }, { passive: true });
+
+    canvas.addEventListener("touchcancel", () => {
+      pointer.active = false;
+      pointer.x = -9999;
+      pointer.y = -9999;
+    }, { passive: true });
+
+    window.addEventListener("resize", resizeCanvas);
+    window.addEventListener("orientationchange", resizeCanvas);
+
+    try {
+      resizeCanvas();
+      animate();
+    } catch (err) {
+      document.body.innerHTML = "<div style='color:#fff;padding:20px;font-family:sans-serif;'>页面初始化失败，请刷新重试。</div>";
+      console.error(err);
+    }
+  </script>
+</body>
+</html>
